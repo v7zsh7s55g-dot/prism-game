@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Prism Drop</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:#12121c; --panel:#1c1c2c; --cell:#262638; --text:#f2f2f8; --muted:#8a8aa6; --cs:40px;
+  --c1:#ff4d6d; --c2:#4d8dff; --c3:#ffd23f; --c4:#a259ff; --c5:#2ecc71; --c6:#ff8c42;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden;overscroll-behavior:none}
+#app{height:100%;display:flex;flex-direction:column;align-items:center;gap:10px;
+  padding:calc(env(safe-area-inset-top) + 8px) 12px calc(env(safe-area-inset-bottom) + 8px)}
+.hud{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:420px}
+.hud .box{background:var(--panel);border-radius:12px;padding:6px 14px;min-width:96px;text-align:center}
+.hud small{display:block;color:var(--muted);font-size:10px;letter-spacing:.08em}
+.hud b{font-size:22px;font-variant-numeric:tabular-nums}
+.title{font-weight:800;letter-spacing:.04em;font-size:15px;
+  background:linear-gradient(90deg,var(--c1),var(--c3),var(--c5),var(--c2),var(--c4));
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+.legend{font-size:12px;color:var(--muted);text-align:center;line-height:1.5}
+.boardwrap{position:relative}
+#board{display:grid;gap:3px;padding:6px;background:var(--panel);border-radius:16px;
+  grid-template-columns:repeat(8,var(--cs));grid-template-rows:repeat(8,var(--cs))}
+#board.brushing{box-shadow:0 0 0 2px var(--c4),0 0 18px var(--c4)}
+.cell{width:var(--cs);height:var(--cs);border-radius:calc(var(--cs)*.2);background:var(--cell)}
+.cell[data-v="0"]{box-shadow:inset 0 0 0 1px rgba(255,255,255,.03)}
+.cell:not([data-v="0"]){box-shadow:inset 0 -3px 0 rgba(0,0,0,.28),inset 0 2px 0 rgba(255,255,255,.35)}
+.cell[data-v="1"]{background:var(--c1)} .cell[data-v="2"]{background:var(--c2)}
+.cell[data-v="3"]{background:var(--c3)} .cell[data-v="4"]{background:var(--c4)}
+.cell[data-v="5"]{background:var(--c5)} .cell[data-v="6"]{background:var(--c6)}
+.cell.prev{background:var(--pv)!important;opacity:.5}
+.cell.clr{animation:clr .3s forwards}
+.cell.pop{animation:pop .32s}
+@keyframes clr{to{transform:scale(.15);opacity:0;filter:brightness(2)}}
+@keyframes pop{50%{transform:scale(1.2);filter:brightness(1.4)}}
+#pop{position:absolute;left:0;right:0;top:38%;text-align:center;font-weight:900;font-size:30px;
+  pointer-events:none;opacity:0;text-shadow:0 2px 12px rgba(0,0,0,.7)}
+#pop.show{animation:float .9s ease-out}
+@keyframes float{0%{opacity:0;transform:translateY(14px) scale(.8)}20%{opacity:1;transform:translateY(0) scale(1.1)}
+  100%{opacity:0;transform:translateY(-46px) scale(1)}}
+#tray{display:flex;justify-content:space-around;align-items:center;width:100%;max-width:420px;
+  height:calc(var(--cs)*3 + 18px);background:var(--panel);border-radius:16px}
+.slot{flex:1;height:100%;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:grab}
+.slot.lifted{opacity:.2}
+#ghost{position:fixed;left:0;top:0;display:none;pointer-events:none;z-index:50;opacity:.92;
+  filter:drop-shadow(0 8px 10px rgba(0,0,0,.5))}
+.tools{display:flex;gap:10px;width:100%;max-width:420px}
+.btn{flex:1;border:0;border-radius:12px;padding:11px 8px;font-size:15px;font-weight:700;color:var(--text);
+  background:var(--panel);cursor:pointer}
+.btn.active{background:var(--c4)}
+.btn:disabled{opacity:.4}
+#over{position:fixed;inset:0;background:rgba(10,10,18,.86);display:none;align-items:center;justify-content:center;
+  flex-direction:column;gap:12px;z-index:100;text-align:center;padding:24px}
+#over h2{margin:0;font-size:30px}
+#over p{margin:0;color:var(--muted)}
+#over .big{font-size:52px;font-weight:900}
+#over .btn{flex:none;min-width:220px;background:var(--c4)}
+#over .btn.alt{background:var(--panel)}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="hud">
+    <div class="box"><small>СЧЁТ</small><b id="score">0</b></div>
+    <div class="title">PRISM DROP</div>
+    <div class="box"><small>РЕКОРД</small><b id="best">0</b></div>
+  </div>
+  <div class="legend">🔴+🔵=🟣 &nbsp; 🔵+🟡=🟢 &nbsp; 🔴+🟡=🟠<br>Линия с 🟣🟢🟠 — «радуга»: сгорает, ×3 очков и взрыв вокруг</div>
+  <div class="boardwrap"><div id="board"></div><div id="pop"></div></div>
+  <div id="tray"></div>
+  <div class="tools">
+    <button class="btn" id="brush">🖌 Кисть ×2</button>
+    <button class="btn" id="restart">↻ Заново</button>
+  </div>
+</div>
+<div id="ghost"></div>
+<div id="over">
+  <h2>Ходов больше нет</h2>
+  <div class="big" id="finalScore">0</div>
+  <p id="finalBest"></p>
+  <button class="btn" id="again">Играть снова</button>
+  <button class="btn alt" id="share">Поделиться результатом</button>
+</div>
+
+<script>
+(() => {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  // Ссылка на вашего бота / Mini App для кнопки «Поделиться» (замените после создания бота).
+  const BOT_LINK = 'https://t.me/YOUR_BOT/YOUR_APP';
+
+  const N = 8, GAP = 3, PAD = 6;
+  const COLORS = {1:'#ff4d6d', 2:'#4d8dff', 3:'#ffd23f', 4:'#a259ff', 5:'#2ecc71', 6:'#ff8c42'};
+  const MIX = {'1,2':4,'2,1':4,'2,3':5,'3,2':5,'1,3':6,'3,1':6};
+  const DIRS = [[1,0],[-1,0],[0,1],[0,-1]];
+
+  const RAW = [
+    ["#"], ["##"], ["#","#"], ["###"], ["#","#","#"], ["####"], ["#","#","#","#"],
+    ["#####"], ["#","#","#","#","#"], ["##","##"], ["###","###","###"], ["###","###"], ["##","##","##"],
+    ["#.","##"], [".#","##"], ["##","#."], ["##",".#"],
+    ["#..","#..","###"], ["..#","..#","###"], ["###","#..","#.."], ["###","..#","..#"],
+    ["###",".#."], [".#.","###"], ["#.","##","#."], [".#","##",".#"],
+    [".##","##."], ["##",".##"], ["#.","##",".#"], [".#","##","#."]
+  ];
+  const SHAPES = RAW.map(rows => {
+    const cells = [];
+    rows.forEach((s, r) => [...s].forEach((ch, c) => { if (ch === '#') cells.push([r, c]); }));
+    return { cells, h: rows.length, w: rows[0].length, n: cells.length };
+  });
+
+  const $ = id => document.getElementById(id);
+  const board = $('board'), tray = $('tray'), ghost = $('ghost'), popEl = $('pop');
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  let cs = 40;
+
+  // ---------- Telegram ----------
+  function haptic(kind) {
+    try {
+      const h = tg && tg.HapticFeedback;
+      if (!h) return;
+      if (kind === 'success' || kind === 'error') h.notificationOccurred(kind);
+      else h.impactOccurred(kind);
+    } catch (e) {}
+  }
+  const store = {
+    get(k, cb) {
+      try {
+        if (tg && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9')) {
+          tg.CloudStorage.getItem(k, (err, v) => cb(err ? null : v));
+          return;
+        }
+      } catch (e) {}
+      try { cb(localStorage.getItem(k)); } catch (e) { cb(null); }
+    },
+    set(k, v) {
+      try {
+        if (tg && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast('6.9')) {
+          tg.CloudStorage.setItem(k, String(v)); return;
+        }
+      } catch (e) {}
+      try { localStorage.setItem(k, String(v)); } catch (e) {}
+    }
+  };
+  if (tg) {
+    try {
+      tg.ready();
+      tg.expand();
+      if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); // чтобы перетаскивание не сворачивало окно
+      tg.setHeaderColor('#12121c');
+      tg.setBackgroundColor('#12121c');
+    } catch (e) {}
+  }
+
+  // ---------- Состояние ----------
+  let grid, pieces, score = 0, best = 0, combo = 0, brushes = 2, brushMode = false, busy = false, over = false;
+  const cells = [];
+  for (let i = 0; i < N * N; i++) {
+    const el = document.createElement('div');
+    el.className = 'cell'; el.dataset.v = 0; el.dataset.i = i;
+    board.appendChild(el); cells.push(el);
+  }
+
+  function pickShape() {
+    const ws = SHAPES.map(s => Math.max(1, 7 - s.n));
+    let x = Math.random() * ws.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < SHAPES.length; i++) { x -= ws[i]; if (x < 0) return SHAPES[i]; }
+    return SHAPES[0];
+  }
+  const randColor = () => 1 + Math.floor(Math.random() * 3);
+
+  function canPlace(p, r, c) {
+    return p.cells.every(([dr, dc]) => {
+      const y = r + dr, x = c + dc;
+      return y >= 0 && x >= 0 && y < N && x < N && grid[y][x] === 0;
+    });
+  }
+  function anyFit(p) {
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (canPlace(p, r, c)) return true;
+    return false;
+  }
+  function newPieces() {
+    for (let t = 0; t < 30; t++) {
+      const arr = [0, 1, 2].map(() => ({ ...pickShape(), color: randColor() }));
+      if (arr.some(anyFit)) return arr;
+    }
+    return [0, 1, 2].map(() => ({ ...SHAPES[0], color: randColor() }));
+  }
+
+  // ---------- Отрисовка ----------
+  function layout() {
+    const W = Math.min(innerWidth - 24, 420, innerHeight - 310);
+    cs = Math.max(22, Math.floor((W - 2 * PAD - (N - 1) * GAP) / N));
+    document.documentElement.style.setProperty('--cs', cs + 'px');
+    renderTray();
+  }
+  function render() {
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const el = cells[r * N + c];
+      el.className = 'cell';
+      el.style.removeProperty('--pv');
+      el.dataset.v = grid[r][c];
+    }
+  }
+  function pieceEl(p, size, gap) {
+    const g = document.createElement('div');
+    g.style.cssText = `display:grid;gap:${gap}px;` +
+      `grid-template-columns:repeat(${p.w},${size}px);grid-template-rows:repeat(${p.h},${size}px)`;
+    p.cells.forEach(([r, c]) => {
+      const b = document.createElement('div');
+      b.className = 'cell'; b.dataset.v = p.color;
+      b.style.cssText = `width:${size}px;height:${size}px;border-radius:${size * .2}px;` +
+        `grid-row:${r + 1};grid-column:${c + 1}`;
+      g.appendChild(b);
+    });
+    return g;
+  }
+  function renderTray() {
+    tray.innerHTML = '';
+    const ts = Math.max(12, Math.floor(cs * .55));
+    pieces.forEach((p, i) => {
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      if (p) {
+        slot.appendChild(pieceEl(p, ts, 2));
+        slot.addEventListener('pointerdown', e => startDrag(e, i));
+      }
+      tray.appendChild(slot);
+    });
+  }
+  function updateHud() {
+    $('score').textContent = score;
+    $('best').textContent = best;
+  }
+  function updateTools() {
+    const b = $('brush');
+    b.textContent = `🖌 Кисть ×${brushes}`;
+    b.disabled = brushes <= 0;
+    b.classList.toggle('active', brushMode);
+    board.classList.toggle('brushing', brushMode);
+  }
+  function showPopup(text, color) {
+    popEl.textContent = text;
+    popEl.style.color = color || '#fff';
+    popEl.classList.remove('show');
+    void popEl.offsetWidth;
+    popEl.classList.add('show');
+  }
+
+  // ---------- Перетаскивание ----------
+  let drag = null, prevKeys = [];
+  function origin() {
+    const rc = cells[0].getBoundingClientRect();
+    return { x: rc.left, y: rc.top };
+  }
+  function clearPreview() {
+    prevKeys.forEach(k => { cells[k].classList.remove('prev'); cells[k].style.removeProperty('--pv'); });
+    prevKeys = [];
+  }
+  function showPreview(p, r, c) {
+    p.cells.forEach(([dr, dc]) => {
+      const k = (r + dr) * N + (c + dc);
+      cells[k].classList.add('prev');
+      cells[k].style.setProperty('--pv', COLORS[p.color]);
+      prevKeys.push(k);
+    });
+  }
+  function startDrag(e, i) {
+    if (busy || over || !pieces[i] || drag) return;
+    e.preventDefault();
+    brushMode = false; updateTools();
+    const p = pieces[i];
+    ghost.innerHTML = '';
+    ghost.appendChild(pieceEl(p, cs, GAP));
+    ghost.style.display = 'block';
+    drag = { i, p, id: e.pointerId, gw: p.w * cs + (p.w - 1) * GAP, gh: p.h * cs + (p.h - 1) * GAP, pos: null };
+    tray.children[i].classList.add('lifted');
+    haptic('light');
+    moveDrag(e);
+  }
+  function moveDrag(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const x = e.clientX - drag.gw / 2, y = e.clientY - drag.gh - 28;
+    ghost.style.transform = `translate(${x}px,${y}px)`;
+    const o = origin(), step = cs + GAP;
+    const c = Math.round((x - o.x) / step), r = Math.round((y - o.y) / step);
+    clearPreview();
+    if (canPlace(drag.p, r, c)) { drag.pos = [r, c]; showPreview(drag.p, r, c); }
+    else drag.pos = null;
+  }
+  function endDrag(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag; drag = null;
+    ghost.style.display = 'none';
+    clearPreview();
+    if (tray.children[d.i]) tray.children[d.i].classList.remove('lifted');
+    if (e.type === 'pointerup' && d.pos) drop(d.i, d.pos[0], d.pos[1]);
+  }
+  window.addEventListener('pointermove', moveDrag);
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+
+  // ---------- Игровая логика ----------
+  async function drop(i, r, c) {
+    busy = true;
+    const p = pieces[i];
+    const placed = p.cells.map(([dr, dc]) => [r + dr, c + dc]);
+    placed.forEach(([y, x]) => { grid[y][x] = p.color; });
+    pieces[i] = null;
+    haptic('medium');
+    render(); renderTray();
+    await resolve(placed, placed.length);
+    if (pieces.every(x => !x)) pieces = newPieces();
+    renderTray();
+    checkOver();
+    busy = false;
+  }
+
+  function findLines() {
+    const set = new Set(), blast = new Set();
+    let count = 0, rainbow = false;
+    const lines = [];
+    for (let i = 0; i < N; i++) {
+      lines.push(Array.from({ length: N }, (_, j) => [i, j]));
+      lines.push(Array.from({ length: N }, (_, j) => [j, i]));
+    }
+    for (const ln of lines) {
+      const vals = ln.map(([r, c]) => grid[r][c]);
+      const full = vals.every(v => v > 0);
+      const rb = [4, 5, 6].every(x => vals.includes(x));
+      if (!full && !rb) continue;
+      count++;
+      ln.forEach(([r, c]) => set.add(r * N + c));
+      if (rb) {
+        rainbow = true;
+        ln.forEach(([r, c]) => DIRS.forEach(([dr, dc]) => {
+          const y = r + dr, x = c + dc;
+          if (y >= 0 && x >= 0 && y < N && x < N && grid[y][x] > 0) blast.add(y * N + x);
+        }));
+      }
+    }
+    blast.forEach(k => set.add(k));
+    return { set, count, rainbow };
+  }
+
+  // Слияние цветов -> проверка линий -> очки
+  async function resolve(placed, base) {
+    const ch = new Map();
+    for (const [r, c] of placed) {
+      const a = grid[r][c];
+      if (a < 1 || a > 3) continue;
+      for (const [dr, dc] of DIRS) {
+        const y = r + dr, x = c + dc;
+        if (y < 0 || x < 0 || y >= N || x >= N) continue;
+        const b = grid[y][x];
+        if (b < 1 || b > 3 || b === a) continue;
+        const k1 = r * N + c, k2 = y * N + x;
+        if (ch.has(k1) || ch.has(k2)) continue;
+        const m = MIX[a + ',' + b];
+        ch.set(k1, m); ch.set(k2, m);
+      }
+    }
+    if (ch.size) {
+      ch.forEach((m, k) => { grid[(k / N) | 0][k % N] = m; });
+      render();
+      ch.forEach((m, k) => cells[k].classList.add('pop'));
+      haptic('light');
+      await sleep(240);
+    }
+
+    let gained = base + ch.size * 2;
+    const L = findLines();
+    if (L.count > 0) {
+      combo++;
+      gained += (10 * L.count * L.count + 5 * combo) * (L.rainbow ? 3 : 1);
+      L.set.forEach(k => cells[k].classList.add('clr'));
+      showPopup(L.rainbow ? `РАДУГА ×3  +${gained}` : `+${gained}`, L.rainbow ? '#ffd23f' : '#fff');
+      haptic('success');
+      await sleep(300);
+      L.set.forEach(k => { grid[(k / N) | 0][k % N] = 0; });
+    } else {
+      combo = 0;
+      if (ch.size) showPopup(`+${gained}`, '#cfcfe8');
+    }
+    score += gained;
+    if (score > best) { best = score; store.set('best', best); }
+    render(); updateHud();
+  }
+
+  function checkOver() {
+    if (pieces.some(p => p && anyFit(p))) return;
+    over = true;
+    $('finalScore').textContent = score;
+    $('finalBest').textContent = score >= best && score > 0 ? 'Новый рекорд! 🎉' : `Рекорд: ${best}`;
+    $('over').style.display = 'flex';
+    haptic('error');
+  }
+
+  // ---------- Кисть ----------
+  board.addEventListener('click', async e => {
+    if (!brushMode || busy || over) return;
+    const el = e.target.closest('.cell');
+    if (!el) return;
+    const i = +el.dataset.i, r = (i / N) | 0, c = i % N, v = grid[r][c];
+    if (v < 1 || v > 3) return; // перекрашиваются только базовые цвета
+    busy = true;
+    grid[r][c] = (v % 3) + 1;
+    brushes--; brushMode = false; updateTools();
+    render();
+    await resolve([[r, c]], 0);
+    checkOver();
+    busy = false;
+  });
+  $('brush').addEventListener('click', () => {
+    if (busy || over || brushes <= 0) return;
+    brushMode = !brushMode; updateTools();
+  });
+
+  // ---------- Старт / рестарт ----------
+  function init() {
+    grid = Array.from({ length: N }, () => Array(N).fill(0));
+    score = 0; combo = 0; brushes = 2; brushMode = false; busy = false; over = false;
+    pieces = newPieces();
+    $('over').style.display = 'none';
+    render(); renderTray(); updateHud(); updateTools();
+  }
+  $('restart').addEventListener('click', () => { if (!busy) init(); });
+  $('again').addEventListener('click', init);
+  $('share').addEventListener('click', () => {
+    const url = 'https://t.me/share/url?url=' + encodeURIComponent(BOT_LINK) +
+      '&text=' + encodeURIComponent(`Я набрал ${score} очков в Prism Drop! Побьёшь?`);
+    if (tg && tg.openTelegramLink) tg.openTelegramLink(url); else window.open(url, '_blank');
+  });
+
+  window.addEventListener('resize', layout);
+  if (tg && tg.onEvent) tg.onEvent('viewportChanged', layout);
+
+  init();
+  layout();
+  store.get('best', v => { best = +v || 0; updateHud(); });
+})();
+</script>
+</body>
+</html>
